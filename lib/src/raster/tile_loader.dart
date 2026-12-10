@@ -15,6 +15,7 @@ import '../grid/tile_zoom.dart';
 import '../rendering/tile_renderer.dart';
 import '../stream/tile_supplier.dart';
 import '../stream/tile_supplier_raster.dart';
+import 'kept_text_painters.dart';
 import 'resubmit.dart';
 import 'soft_tiles.dart';
 import 'storage_image_cache.dart';
@@ -39,6 +40,9 @@ class TileLoader {
 
   /// The tiles drawn soft, to send again sharp. See [SoftTiles].
   late final _softTiles = SoftTiles(focus);
+
+  /// The labels already laid out. See [KeptTextPainters].
+  final _labels = KeptTextPainters();
 
   TileLoader(
       this._theme,
@@ -180,7 +184,7 @@ class TileLoader {
 
       final renderer = TileRenderer(
           theme: _theme,
-          textPainterProvider: const DefaultTextPainterProvider(),
+          textPainterProvider: _labels,
           tileState: TileState(
               zoom: requestedTile.z.toDouble(),
               zoomDetail: requestedTile.z.toDouble(),
@@ -201,7 +205,11 @@ class TileLoader {
       final recorder = PictureRecorder();
       final canvas = Canvas(recorder, rect);
       canvas.scale(scale);
+      final laidOut = _labels.misses;
+      final kept = _labels.hits;
       renderer.render(canvas, size / scale);
+      _Stages.countBy('texto_nuevo', _labels.misses - laidOut);
+      _Stages.countBy('texto_guardado', _labels.hits - kept);
 
       final picture = recorder.endRecording();
       if (watch != null) {
@@ -564,11 +572,13 @@ class _Stages {
     _start();
   }
 
-  static void count(String name) {
-    if (!tileProbe) {
+  static void count(String name) => countBy(name, 1);
+
+  static void countBy(String name, int n) {
+    if (!tileProbe || n == 0) {
       return;
     }
-    _counts[name] = (_counts[name] ?? 0) + 1;
+    _counts[name] = (_counts[name] ?? 0) + n;
     _start();
   }
 
