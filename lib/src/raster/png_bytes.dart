@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:executor_lib/executor_lib.dart';
@@ -10,11 +11,15 @@ const pngZlibLevel = 1;
 
 /// The raw pixels of a drawn tile, to encode as a PNG on an isolate.
 class RgbaImage {
-  final Uint8List rgba;
+  /// Handed over to the isolate without copying it again.
+  final TransferableTypedData pixels;
   final int width;
   final int height;
 
-  RgbaImage(this.rgba, this.width, this.height);
+  RgbaImage(this.pixels, this.width, this.height);
+
+  RgbaImage.fromBytes(Uint8List rgba, this.width, this.height)
+      : pixels = TransferableTypedData.fromList([rgba]);
 }
 
 /// The [Job] that encodes [image] as a PNG, off the UI isolate.
@@ -23,8 +28,8 @@ Job<RgbaImage, Uint8List> pngJob(RgbaImage image) =>
         deduplicationKey: null);
 
 /// Top level, so that it can run on an isolate. See [pngFromRgba].
-Uint8List encodePng(RgbaImage image) =>
-    pngFromRgba(image.rgba, image.width, image.height);
+Uint8List encodePng(RgbaImage image) => pngFromRgba(
+    image.pixels.materialize().asUint8List(), image.width, image.height);
 
 /// [rgba] (straight, not premultiplied: `ImageByteFormat.rawStraightRgba`)
 /// as an 8-bit RGBA PNG: no filter on any row and a single IDAT chunk. The

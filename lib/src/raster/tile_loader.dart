@@ -84,6 +84,7 @@ class TileLoader {
   Future<ImageInfo> _load(TileIdentity requestedTile, double tileSize,
       int upStep, bool Function() cancelled,
       {required bool sharp}) async {
+    (_sinceAsked ??= Stopwatch()..start()).reset();
     var requestZoom = requestedTile.z;
     if (_tileOffset.zoomOffset < 0) {
       requestZoom = max(
@@ -234,6 +235,11 @@ class TileLoader {
   /// skipped: they get drawn again if they are ever asked for. The limit is
   /// in pixels because each one waiting holds its image, and a soft tile is
   /// a quarter of a sharp one.
+  ///
+  /// Storing six at once during a gesture took time from drawing (frames over
+  /// 33 ms went from 10 % to 13.5 % dragging cold), so while tiles are being
+  /// asked for or drawn one is stored at a time, and with the map quiet up to
+  /// [_storeConcurrency].
   final _pendingStores = <(TileIdentity, Image, int, bool)>[];
   var _pendingPixels = 0;
   var _storing = 0;
@@ -248,8 +254,41 @@ class TileLoader {
       dropped.dispose();
       _Stages.count('guardar_tirada');
     }
-    if (_storing < _storeConcurrency) {
+    _startStores();
+  }
+
+  /// Whether tiles are being asked for or drawn: jobs are waiting or running
+  /// in the queue, or a tile was asked for a moment ago.
+  bool get _drawing =>
+      drawingForTest?.call() ??
+      (_jobQueue.outstanding > 0 ||
+          ((_sinceAsked?.elapsed ?? _storeQuietAfter) < _storeQuietAfter));
+
+  /// Replaces [_drawing]. For tests.
+  @visibleForTesting
+  bool Function()? drawingForTest;
+
+  /// Since a tile was last asked for; null when none ever was.
+  Stopwatch? _sinceAsked;
+
+  int get _storeLimit =>
+      _drawing ? _storeConcurrencyDrawing : _storeConcurrency;
+
+  Timer? _storeWake;
+
+  /// Starts loops up to [_storeLimit]. If tiles keep waiting, looks again
+  /// shortly: once the map is quiet the limit goes up by itself.
+  void _startStores() {
+    // [_storePending] counts itself and takes its tile before its first
+    // await, so this loop sees both change.
+    while (_storing < _storeLimit && _pendingStores.isNotEmpty) {
       unawaited(_storePending());
+    }
+    if (_pendingStores.isNotEmpty) {
+      _storeWake ??= Timer(_storeWakeEvery, () {
+        _storeWake = null;
+        _startStores();
+      });
     }
   }
 
@@ -272,6 +311,7 @@ class TileLoader {
         _pendingPixels -= image.width * image.height;
         final watch = tileProbe ? (Stopwatch()..start()) : null;
         try {
+          _Stages.count(_drawing ? 'g_dibujando' : 'g_quieto');
           final bytes = await _imageCache.encode(image);
           _Stages.lap(watch, 'g_codificar');
           if (bytes == null) {
@@ -286,9 +326,12 @@ class TileLoader {
         } finally {
           image.dispose();
         }
+        // Drawing again: this loop is one too many.
+        if (_storing > _storeLimit) break;
       }
     } finally {
       _storing--;
+      if (_pendingStores.isNotEmpty) _startStores();
     }
   }
 }
@@ -318,9 +361,19 @@ int _maxOutstandingJobs = 200;
 /// six keeps them busy without holding many more images in flight.
 const _storeConcurrency = 6;
 
-/// How many pixels of drawn tiles may wait to be stored: 48 sharp tiles of
-/// 512 px, some 50 MB of images. See `TileLoader._storeLater`.
-const _maxPendingPixels = 48 * 512 * 512;
+/// How many are stored at once while tiles are being drawn.
+const _storeConcurrencyDrawing = 1;
+
+/// How long after a tile is asked for the map still counts as being drawn.
+const _storeQuietAfter = Duration(milliseconds: 300);
+
+/// How often tiles waiting to be stored look again at how many may go.
+const _storeWakeEvery = Duration(milliseconds: 100);
+
+/// How many pixels of drawn tiles may wait to be stored: 96 sharp tiles of
+/// 512 px, some 100 MB of images. They wait more because during a gesture
+/// they are stored one at a time. See `TileLoader._storeLater`.
+const _maxPendingPixels = 96 * 512 * 512;
 
 /// Whether to log how long drawing each raster tile takes on the main
 /// isolate: `--dart-define=TILE_PROBE=true`.

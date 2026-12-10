@@ -78,8 +78,14 @@ void main() {
 
   test('the job encodes the same as the function', () {
     final rgba = Uint8List.fromList(List.generate(2 * 3 * 4, (i) => i * 7));
-    final job = pngJob(RgbaImage(rgba, 2, 3));
+    final job = pngJob(RgbaImage.fromBytes(rgba, 2, 3));
 
     expect(job.computeFunction(job.value), pngFromRgba(rgba, 2, 3));
+  });
+
+  test('encodePng gives the same bytes as pngFromRgba', () {
+    final rgba = Uint8List.fromList(List.generate(4 * 2 * 4, (i) => i * 5));
+
+    expect(encodePng(RgbaImage.fromBytes(rgba, 4, 2)), pngFromRgba(rgba, 4, 2));
   });
 }

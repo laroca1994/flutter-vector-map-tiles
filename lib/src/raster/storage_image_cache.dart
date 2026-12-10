@@ -81,7 +81,7 @@ class StorageImageCache {
       return null;
     }
     try {
-      final png = await _executor.submit(pngJob(RgbaImage(
+      final png = await _executor.submit(pngJob(RgbaImage.fromBytes(
           pixels.buffer.asUint8List(pixels.offsetInBytes, pixels.lengthInBytes),
           image.width,
           image.height)));

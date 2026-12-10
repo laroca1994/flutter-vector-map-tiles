@@ -109,6 +109,69 @@ void main() {
     expect(storage.mostWriting, lessThanOrEqualTo(6));
   });
 
+  test('while tiles are being drawn, one is stored at a time', () async {
+    final storage = _SlowStorage();
+    final loader = _loader(
+        StorageCache(storage, const Duration(days: 1), 1 << 30),
+        ImmediateExecutor());
+    loader.drawingForTest = () => true;
+
+    final image = await _square(256);
+    for (var x = 0; x < 12; x++) {
+      loader.storeLater(TileIdentity(14, x, 9800), image, 0);
+    }
+    await _untilIdle(loader);
+
+    expect(storage.files, hasLength(12));
+    expect(storage.mostWriting, 1);
+  });
+
+  test('once the map is quiet the waiting ones are stored several at a time',
+      () async {
+    final storage = _SlowStorage();
+    final loader = _loader(
+        StorageCache(storage, const Duration(days: 1), 1 << 30),
+        ImmediateExecutor());
+    var drawing = true;
+    loader.drawingForTest = () => drawing;
+
+    final image = await _square(256);
+    for (var x = 0; x < 20; x++) {
+      loader.storeLater(TileIdentity(14, x, 9800), image, 0);
+    }
+    await Future.delayed(const Duration(milliseconds: 60));
+    drawing = false;
+    await _untilIdle(loader);
+
+    expect(storage.files, hasLength(20));
+    expect(storage.mostWriting, greaterThan(1));
+    expect(storage.mostWriting, lessThanOrEqualTo(6));
+  });
+
+  test('drawing again brings it back to one at a time', () async {
+    final storage = _SlowStorage();
+    final loader = _loader(
+        StorageCache(storage, const Duration(days: 1), 1 << 30),
+        ImmediateExecutor());
+    var drawing = false;
+    loader.drawingForTest = () => drawing;
+
+    final image = await _square(256);
+    for (var x = 0; x < 60; x++) {
+      loader.storeLater(TileIdentity(14, x, 9800), image, 0);
+    }
+    await Future.delayed(const Duration(milliseconds: 30));
+    drawing = true;
+    // Let the loops that are one too many retire.
+    await Future.delayed(const Duration(milliseconds: 80));
+    expect(storage.mostWriting, greaterThan(1));
+    storage.mostWriting = 0;
+    await _untilIdle(loader);
+
+    expect(storage.files, hasLength(60));
+    expect(storage.mostWriting, 1);
+  });
+
   test('an executor that drops the encoding stores nothing and throws nothing',
       () async {
     final storage = _SlowStorage();
