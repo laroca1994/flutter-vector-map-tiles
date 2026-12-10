@@ -55,6 +55,6 @@ TileLoader createTileLoader(
       tileSupplier,
       rasterTileProvider,
       tileOffset,
-      StorageImageCache(theme, caches.storageCache),
+      StorageImageCache(theme, caches.storageCache, executor),
       concurrency);
 }

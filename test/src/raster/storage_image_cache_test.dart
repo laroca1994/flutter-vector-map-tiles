@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:executor_lib/executor_lib.dart';
 import 'package:test/test.dart';
 import 'package:vector_map_tiles/src/cache/byte_storage.dart';
 import 'package:vector_map_tiles/src/cache/storage_cache.dart';
@@ -29,10 +30,23 @@ class _MemoryStorage implements ByteStorage {
 
 Future<Image> _square(int side) {
   final recorder = PictureRecorder();
-  Canvas(recorder).drawRect(
-      Rect.fromLTWH(0, 0, side.toDouble(), side.toDouble()),
+  final canvas = Canvas(recorder);
+  canvas.drawRect(Rect.fromLTWH(0, 0, side.toDouble(), side.toDouble()),
       Paint()..color = const Color(0xFF336699));
+  canvas.drawCircle(Offset(side / 3, side / 2), side / 4,
+      Paint()..color = const Color(0x80E0A030));
   return recorder.endRecording().toImage(side, side);
+}
+
+Future<Uint8List> _pixels(Image image) async =>
+    (await image.toByteData(format: ImageByteFormat.rawStraightRgba))!
+        .buffer
+        .asUint8List();
+
+class _DroppingExecutor extends ImmediateExecutor {
+  @override
+  Future<R> submit<Q, R>(Job<Q, R> job) =>
+      Future.error(CancellationException());
 }
 
 void main() {
@@ -42,8 +56,10 @@ void main() {
 
   setUp(() {
     storage = _MemoryStorage();
-    cache = StorageImageCache(ProvidedThemes.lightTheme(),
-        StorageCache(storage, const Duration(days: 1), 1 << 30));
+    cache = StorageImageCache(
+        ProvidedThemes.lightTheme(),
+        StorageCache(storage, const Duration(days: 1), 1 << 30),
+        ImmediateExecutor());
   });
 
   test('a tile stored soft is found when it is asked for soft', () async {
@@ -67,5 +83,27 @@ void main() {
     expect((await cache.retrieve(tile))?.width, 512);
     expect((await cache.retrieve(tile, 0, 256))?.width, 256);
     expect(storage.files.keys.single.contains('soft'), isFalse);
+  });
+
+  test('what is stored comes back the same, soft and sharp', () async {
+    final sharp = await _square(512);
+    final soft = await _square(256);
+    await cache.put(tile, sharp);
+    await cache.put(tile, soft, 0, true);
+
+    expect(await _pixels((await cache.retrieve(tile))!), await _pixels(sharp));
+    expect(await _pixels((await cache.retrieve(tile, 0, 256))!),
+        await _pixels(soft));
+  });
+
+  test('a dropped encoding stores nothing and does not throw', () async {
+    final dropping = StorageImageCache(
+        ProvidedThemes.lightTheme(),
+        StorageCache(storage, const Duration(days: 1), 1 << 30),
+        _DroppingExecutor());
+
+    expect(await dropping.encode(await _square(256)), isNull);
+    await dropping.put(tile, await _square(256));
+    expect(storage.files, isEmpty);
   });
 }

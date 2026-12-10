@@ -1,8 +1,12 @@
 import 'dart:typed_data';
 import 'dart:ui';
 
-import 'images.dart';
+import 'package:executor_lib/executor_lib.dart';
 import 'package:vector_tile_renderer/vector_tile_renderer.dart';
+
+import 'images.dart';
+import 'png_bytes.dart';
+import 'tile_loader.dart' show tileProbe, tileProbeLap;
 
 import '../../vector_map_tiles.dart';
 import '../cache/storage_cache.dart';
@@ -11,7 +15,10 @@ class StorageImageCache {
   late final String themeKey;
   final StorageCache delegate;
 
-  StorageImageCache(Theme theme, this.delegate) {
+  /// Where the PNG of a stored tile is encoded: see [encode].
+  final Executor _executor;
+
+  StorageImageCache(Theme theme, this.delegate, this._executor) {
     themeKey = '${theme.id}-v${theme.version}'
         .replaceAll(RegExp(r'[^a-zA-Z0-9.-]'), '-');
   }
@@ -58,11 +65,31 @@ class StorageImageCache {
     }
   }
 
-  /// [image] as it is stored. In two steps with [putBytes] so that the probe
-  /// can tell encoding from writing.
+  /// [image] as it is stored, or null when the executor dropped or cancelled
+  /// the job. In two steps with [putBytes] so that the probe can tell
+  /// encoding from writing.
+  ///
+  /// Only reading the pixels back from the GPU happens here; the PNG is
+  /// encoded on an isolate ([pngFromRgba]), so that several tiles can be
+  /// encoded at once. The file is the same PNG the engine's codec reads.
   Future<Uint8List?> encode(Image image) async {
-    final bytes = await image.toByteData(format: ImageByteFormat.png);
-    return bytes?.buffer.asUint8List();
+    final watch = tileProbe ? (Stopwatch()..start()) : null;
+    final pixels =
+        await image.toByteData(format: ImageByteFormat.rawStraightRgba);
+    tileProbeLap(watch, 'g_leer');
+    if (pixels == null) {
+      return null;
+    }
+    try {
+      final png = await _executor.submit(pngJob(RgbaImage(
+          pixels.buffer.asUint8List(pixels.offsetInBytes, pixels.lengthInBytes),
+          image.width,
+          image.height)));
+      tileProbeLap(watch, 'g_png');
+      return png;
+    } on CancellationException {
+      return null;
+    }
   }
 
   Future<void> putBytes(TileIdentity tile, Uint8List bytes,

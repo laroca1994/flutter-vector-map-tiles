@@ -221,18 +221,22 @@ class TileLoader {
     }
   }
 
-  /// **A drawn tile is stored after it is shown, one at a time.** Storing
-  /// encodes it as a PNG, and on a low-end phone that took 250–950 ms a tile
-  /// (up to 6 s queued behind others): with the tile waiting for it, a
-  /// tilted map filled at a dozen tiles a second even with the map
-  /// downloaded, and every tile held a render slot the whole time. It is
+  /// **A drawn tile is stored after it is shown, several at a time.**
+  /// Storing reads the image back from the GPU and encodes it as a PNG. With
+  /// the engine's encoder, on the UI side, that took 92 ms a sharp tile
+  /// (512 px) and 38 ms a soft one (256 px) on a low-end phone, about 20 ms
+  /// of it waiting for the GPU whatever the size, plus 21 ms writing; three
+  /// at once each took twice as long. Cold, some 100 tiles a second were
+  /// drawn and 20 stored: 63 % were dropped unstored and drawn again on the
+  /// next pass. So the PNG is encoded on an isolate ([pngFromRgba]) and up to
+  /// [_storeConcurrency] tiles are stored at once, the newest first. It is
   /// only a cache, so past [_maxPendingPixels] the oldest waiting are
   /// skipped: they get drawn again if they are ever asked for. The limit is
   /// in pixels because each one waiting holds its image, and a soft tile is
   /// a quarter of a sharp one.
   final _pendingStores = <(TileIdentity, Image, int, bool)>[];
   var _pendingPixels = 0;
-  var _storing = false;
+  var _storing = 0;
 
   void _storeLater(TileIdentity tile, Image image, int upStep,
       {required bool soft}) {
@@ -244,13 +248,24 @@ class TileLoader {
       dropped.dispose();
       _Stages.count('guardar_tirada');
     }
-    if (!_storing) {
+    if (_storing < _storeConcurrency) {
       unawaited(_storePending());
     }
   }
 
+  /// [image] handed over to be stored, as a drawn tile is. For tests.
+  @visibleForTesting
+  void storeLater(TileIdentity tile, Image image, int upStep,
+          {bool soft = false}) =>
+      _storeLater(tile, image, upStep, soft: soft);
+
+  /// Whether no tile is waiting to be stored or being stored. For tests.
+  @visibleForTesting
+  bool get storesIdle => _storing == 0 && _pendingStores.isEmpty;
+
+  /// One of up to [_storeConcurrency] loops that store the waiting tiles.
   Future<void> _storePending() async {
-    _storing = true;
+    _storing++;
     try {
       while (_pendingStores.isNotEmpty) {
         final (tile, image, upStep, soft) = _pendingStores.removeLast();
@@ -259,7 +274,9 @@ class TileLoader {
         try {
           final bytes = await _imageCache.encode(image);
           _Stages.lap(watch, 'g_codificar');
-          if (bytes != null) {
+          if (bytes == null) {
+            _Stages.count('guardar_tirada');
+          } else {
             _Stages.value('g_kb', bytes.length ~/ 1024);
             await _imageCache.putBytes(tile, bytes, upStep, soft);
             _Stages.lap(watch, 'g_escribir');
@@ -271,7 +288,7 @@ class TileLoader {
         }
       }
     } finally {
-      _storing = false;
+      _storing--;
     }
   }
 }
@@ -294,6 +311,12 @@ class _TileJob {
 // A tilted map with labels baked for each 45° step asks for many more tiles
 // than a flat one: 100 dropped tiles near the camera.
 int _maxOutstandingJobs = 200;
+
+/// How many drawn tiles are stored at once. The PNG is encoded on the
+/// executor's isolates, so with one at a time they sat idle while a tile
+/// was read back from the GPU or written, and tiles were dropped unstored;
+/// six keeps them busy without holding many more images in flight.
+const _storeConcurrency = 6;
 
 /// How many pixels of drawn tiles may wait to be stored: 48 sharp tiles of
 /// 512 px, some 50 MB of images. See `TileLoader._storeLater`.
