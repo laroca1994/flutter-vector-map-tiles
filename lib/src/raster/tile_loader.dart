@@ -239,7 +239,10 @@ class TileLoader {
   /// Storing six at once during a gesture took time from drawing (frames over
   /// 33 ms went from 10 % to 13.5 % dragging cold), so while tiles are being
   /// asked for or drawn one is stored at a time, and with the map quiet up to
-  /// [_storeConcurrency].
+  /// [_storeConcurrency]. One at a time on the isolate was still worse than
+  /// the engine's encoder (14.8 % against 11 %, storing as many a second):
+  /// what costs is bringing each tile's pixels to this isolate. So while
+  /// drawing the engine encodes, and the isolate only with the map quiet.
   final _pendingStores = <(TileIdentity, Image, int, bool)>[];
   var _pendingPixels = 0;
   var _storing = 0;
@@ -311,8 +314,9 @@ class TileLoader {
         _pendingPixels -= image.width * image.height;
         final watch = tileProbe ? (Stopwatch()..start()) : null;
         try {
-          _Stages.count(_drawing ? 'g_dibujando' : 'g_quieto');
-          final bytes = await _imageCache.encode(image);
+          final drawing = _drawing;
+          _Stages.count(drawing ? 'g_dibujando' : 'g_quieto');
+          final bytes = await _imageCache.encode(image, onIsolate: !drawing);
           _Stages.lap(watch, 'g_codificar');
           if (bytes == null) {
             _Stages.count('guardar_tirada');
@@ -365,7 +369,8 @@ const _storeConcurrency = 6;
 const _storeConcurrencyDrawing = 1;
 
 /// How long after a tile is asked for the map still counts as being drawn.
-const _storeQuietAfter = Duration(milliseconds: 300);
+/// A second: a pause between two drags is not the map being quiet.
+const _storeQuietAfter = Duration(seconds: 1);
 
 /// How often tiles waiting to be stored look again at how many may go.
 const _storeWakeEvery = Duration(milliseconds: 100);

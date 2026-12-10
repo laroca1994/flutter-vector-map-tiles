@@ -72,8 +72,18 @@ class StorageImageCache {
   /// Only reading the pixels back from the GPU happens here; the PNG is
   /// encoded on an isolate ([pngFromRgba]), so that several tiles can be
   /// encoded at once. The file is the same PNG the engine's codec reads.
-  Future<Uint8List?> encode(Image image) async {
+  ///
+  /// Without [onIsolate] the engine encodes it, as slow as it is (some 90 ms
+  /// a sharp tile, one at a time): only the few KB of the PNG reach this
+  /// isolate, and not the megabyte of pixels of each tile. That is the way
+  /// that takes least from the frames while the map is being drawn.
+  Future<Uint8List?> encode(Image image, {bool onIsolate = true}) async {
     final watch = tileProbe ? (Stopwatch()..start()) : null;
+    if (!onIsolate) {
+      final png = await image.toByteData(format: ImageByteFormat.png);
+      tileProbeLap(watch, 'g_motor');
+      return png?.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes);
+    }
     final pixels =
         await image.toByteData(format: ImageByteFormat.rawStraightRgba);
     tileProbeLap(watch, 'g_leer');

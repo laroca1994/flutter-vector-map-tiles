@@ -172,6 +172,25 @@ void main() {
     expect(storage.mostWriting, 1);
   });
 
+  test('while tiles are being drawn the engine encodes, not the executor',
+      () async {
+    final storage = _SlowStorage();
+    final loader = _loader(
+        StorageCache(storage, const Duration(days: 1), 1 << 30),
+        _DroppingExecutor())
+      ..drawingForTest = () => true;
+
+    final image = await _square(256);
+    for (var x = 0; x < 4; x++) {
+      loader.storeLater(TileIdentity(14, x, 9800), image, 0);
+    }
+    await _untilIdle(loader);
+
+    expect(storage.files, hasLength(4));
+    // The same kind of file: a PNG.
+    expect(storage.files.values.first.sublist(1, 4), 'PNG'.codeUnits);
+  });
+
   test('an executor that drops the encoding stores nothing and throws nothing',
       () async {
     final storage = _SlowStorage();
