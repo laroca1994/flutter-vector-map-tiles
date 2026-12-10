@@ -198,6 +198,7 @@ class _VectorTileCompositeLayerState extends State<VectorTileCompositeLayer>
       _tileFocus!
         ..sharpRadius = options.sharpTileRadius
         ..crs = camera.crs
+        ..sees(camera.center, camera.zoom, camera.rotation)
         ..at = at != null && camera.visibleBounds.contains(at)
             ? at
             // `screenOffsetToLatLng` measures against the size before the

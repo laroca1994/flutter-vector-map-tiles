@@ -2,12 +2,14 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:executor_lib/executor_lib.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:test/test.dart';
 import 'package:vector_map_tiles/src/cache/byte_storage.dart';
 import 'package:vector_map_tiles/src/cache/image_loading_cache.dart';
 import 'package:vector_map_tiles/src/cache/storage_cache.dart';
 import 'package:vector_map_tiles/src/raster/storage_image_cache.dart';
 import 'package:vector_map_tiles/src/raster/tile_loader.dart';
+import 'package:vector_map_tiles/src/raster/tile_priority.dart';
 import 'package:vector_map_tiles/src/stream/tile_supplier.dart';
 import 'package:vector_map_tiles/src/stream/tile_supplier_raster.dart';
 import 'package:vector_map_tiles/vector_map_tiles.dart';
@@ -170,6 +172,33 @@ void main() {
 
     expect(storage.files, hasLength(60));
     expect(storage.mostWriting, 1);
+  });
+
+  test('with the camera moving, one is stored at a time', () async {
+    final storage = _SlowStorage();
+    final loader = _loader(
+        StorageCache(storage, const Duration(days: 1), 1 << 30),
+        ImmediateExecutor());
+    loader.focus.sees(const LatLng(-34.9, -56.16), 14, 0);
+
+    final image = await _square(256);
+    for (var x = 0; x < 6; x++) {
+      loader.storeLater(TileIdentity(14, x, 9800), image, 0);
+    }
+    await _untilIdle(loader);
+
+    expect(storage.files, hasLength(6));
+    expect(storage.mostWriting, 1);
+  });
+
+  test('the camera seen again in the same place has not moved', () async {
+    final focus = TileFocus()..sees(const LatLng(-34.9, -56.16), 14, 0);
+    await Future.delayed(const Duration(milliseconds: 40));
+    focus.sees(const LatLng(-34.9, -56.16), 14, 0);
+    expect(focus.movedWithin(const Duration(milliseconds: 20)), isFalse);
+
+    focus.sees(const LatLng(-34.9, -56.16), 14, 12);
+    expect(focus.movedWithin(const Duration(milliseconds: 20)), isTrue);
   });
 
   test('while tiles are being drawn the engine encodes, not the executor',

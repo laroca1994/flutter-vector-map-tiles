@@ -260,11 +260,13 @@ class TileLoader {
     _startStores();
   }
 
-  /// Whether tiles are being asked for or drawn: jobs are waiting or running
-  /// in the queue, or a tile was asked for a moment ago.
+  /// Whether the map is moving or tiles are being drawn: jobs are waiting or
+  /// running in the queue, or a moment ago a tile was asked for or the camera
+  /// moved (a turn or a pinch goes on for seconds without asking for one).
   bool get _drawing =>
       drawingForTest?.call() ??
       (_jobQueue.outstanding > 0 ||
+          focus.movedWithin(_storeQuietAfter) ||
           ((_sinceAsked?.elapsed ?? _storeQuietAfter) < _storeQuietAfter));
 
   /// Replaces [_drawing]. For tests.
@@ -369,7 +371,8 @@ const _storeConcurrency = 6;
 const _storeConcurrencyDrawing = 1;
 
 /// How long after a tile is asked for the map still counts as being drawn.
-/// A second: a pause between two drags is not the map being quiet.
+/// Or after the camera moves. A second: a pause between two drags is not the
+/// map being quiet.
 const _storeQuietAfter = Duration(seconds: 1);
 
 /// How often tiles waiting to be stored look again at how many may go.

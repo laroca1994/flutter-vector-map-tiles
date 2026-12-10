@@ -61,6 +61,25 @@ class TileFocus {
     return radius == null || distanceTo(x, y, z, tileSize) <= radius * radius;
   }
 
+  /// The camera as the layer last built with it, and since when it is
+  /// there. Turning the map or pinching it asks for no tile until a label
+  /// step or a zoom level changes, so tiles asked for do not tell that the
+  /// map is moving; this does.
+  (LatLng, double, double)? _camera;
+  Stopwatch? _sinceMoved;
+
+  /// Told by the layer, on every build, where the camera is.
+  void sees(LatLng center, double zoom, double rotation) {
+    final camera = (center, zoom, rotation);
+    if (camera != _camera) {
+      _camera = camera;
+      (_sinceMoved ??= Stopwatch()..start()).reset();
+    }
+  }
+
+  /// Whether the camera moved less than [time] ago.
+  bool movedWithin(Duration time) => (_sinceMoved?.elapsed ?? time) < time;
+
   LatLng? get at => _at;
   set at(LatLng? value) {
     if (value != _at) {
