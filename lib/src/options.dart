@@ -35,6 +35,7 @@ class VectorTileLayerOptions {
   final Alignment tileFocus;
   final LatLng? tileFocusAt;
   final double? sharpTileRadius;
+  final int prewarmZoomOutLevels;
 
   VectorTileLayerOptions(vmt.VectorTileLayer layer)
       : controller = layer.controller,
@@ -60,7 +61,8 @@ class VectorTileLayerOptions {
         tileUpdateTransformer = layer.tileUpdateTransformer,
         tileFocus = layer.tileFocus,
         tileFocusAt = layer.tileFocusAt,
-        sharpTileRadius = layer.sharpTileRadius;
+        sharpTileRadius = layer.sharpTileRadius,
+        prewarmZoomOutLevels = layer.prewarmZoomOutLevels;
 
   bool hasRenderDifferences(VectorTileLayerOptions other) =>
       other.theme.id != theme.id ||

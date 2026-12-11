@@ -54,6 +54,10 @@ class TileFocus {
   /// them all sharp. See `VectorTileLayer.sharpTileRadius`.
   double? sharpRadius;
 
+  /// How many zoom levels farther out are drawn ahead with the map quiet;
+  /// 0 draws none. See `VectorTileLayer.prewarmZoomOutLevels`.
+  int prewarmLevels = 0;
+
   /// Whether the tile [x], [y] at [z] is drawn sharp: within [sharpRadius]
   /// of the focus, or every tile without a radius or a focus.
   bool isSharp(int x, int y, int z, double tileSize) {

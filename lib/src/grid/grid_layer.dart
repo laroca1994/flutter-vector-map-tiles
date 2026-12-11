@@ -197,6 +197,7 @@ class _VectorTileCompositeLayerState extends State<VectorTileCompositeLayer>
       final at = options.tileFocusAt;
       _tileFocus!
         ..sharpRadius = options.sharpTileRadius
+        ..prewarmLevels = options.prewarmZoomOutLevels
         ..crs = camera.crs
         ..sees(camera.center, camera.zoom, camera.rotation)
         ..at = at != null && camera.visibleBounds.contains(at)

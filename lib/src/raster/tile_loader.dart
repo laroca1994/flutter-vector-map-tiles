@@ -16,6 +16,7 @@ import '../rendering/tile_renderer.dart';
 import '../stream/tile_supplier.dart';
 import '../stream/tile_supplier_raster.dart';
 import 'kept_text_painters.dart';
+import 'prewarm.dart';
 import 'resubmit.dart';
 import 'soft_tiles.dart';
 import 'storage_image_cache.dart';
@@ -44,6 +45,15 @@ class TileLoader {
   /// The labels already laid out. See [KeptTextPainters].
   final _labels = KeptTextPainters();
 
+  /// The tiles of the levels farther out, drawn ahead. See [Prewarm].
+  late final _prewarm = Prewarm(
+      focus: focus,
+      quiet: () => !_drawing && storesIdle,
+      stored: (tile, upStep, sharp) =>
+          _imageCache.has(tile, upStep, soft: !sharp),
+      draw: _drawAhead,
+      onCount: _Stages.count);
+
   TileLoader(
       this._theme,
       this._sprites,
@@ -71,6 +81,8 @@ class TileLoader {
         TileIdentity(coords.z.toInt(), coords.x.toInt(), coords.y.toInt());
     final tileSize = options.tileDimension.toDouble();
     final upStep = int.tryParse(options.additionalOptions['up'] ?? '') ?? 0;
+    _prewarm.asked(requestedTile.x, requestedTile.y, requestedTile.z, tileSize,
+        upStep, cancelled);
     final sharp = focus.isSharp(
         requestedTile.x, requestedTile.y, requestedTile.z, tileSize);
     final info =
@@ -89,11 +101,7 @@ class TileLoader {
       int upStep, bool Function() cancelled,
       {required bool sharp}) async {
     (_sinceAsked ??= Stopwatch()..start()).reset();
-    var requestZoom = requestedTile.z;
-    if (_tileOffset.zoomOffset < 0) {
-      requestZoom = max(
-          1, min(requestZoom + _tileOffset.zoomOffset, _provider.maximumZoom));
-    }
+    final requestZoom = _requestZoom(requestedTile.z);
     final scale = sharp ? _scale : 1.0;
     if (tileProbe) {
       _TileProbe.addAsked();
@@ -132,6 +140,23 @@ class TileLoader {
                 '${_theme.id}/$_sourcesKey'),
         cancelled);
   }
+
+  int _requestZoom(int z) => _tileOffset.zoomOffset < 0
+      ? max(1, min(z + _tileOffset.zoomOffset, _provider.maximumZoom))
+      : z;
+
+  /// A tile no one asked for, drawn as an asked one is, and stored: done
+  /// once it is. Not through the queue nor the pacer, so that it does not
+  /// count as drawing; [Prewarm] only draws with the map quiet.
+  Future<void> _drawAhead(
+      TileIdentity tile, double tileSize, int upStep, bool sharp) async {
+    final info = await _renderTile(tile, _requestZoom(tile.z), tileSize, _never,
+        upStep, sharp ? _scale : 1.0);
+    info.dispose();
+    await _whenStoresIdle();
+  }
+
+  static bool _never() => false;
 
   Future<ImageInfo> _renderJob(job) async {
     _Stages.lap(job.queued, 'cola');
@@ -315,6 +340,17 @@ class TileLoader {
   @visibleForTesting
   bool get storesIdle => _storing == 0 && _pendingStores.isEmpty;
 
+  final _idleWaiters = <Completer<void>>[];
+
+  Future<void> _whenStoresIdle() {
+    if (storesIdle) {
+      return Future.value();
+    }
+    final idle = Completer<void>();
+    _idleWaiters.add(idle);
+    return idle.future;
+  }
+
   /// One of up to [_storeConcurrency] loops that store the waiting tiles.
   Future<void> _storePending() async {
     _storing++;
@@ -346,6 +382,12 @@ class TileLoader {
     } finally {
       _storing--;
       if (_pendingStores.isNotEmpty) _startStores();
+      if (storesIdle) {
+        for (final idle in _idleWaiters) {
+          idle.complete();
+        }
+        _idleWaiters.clear();
+      }
     }
   }
 }

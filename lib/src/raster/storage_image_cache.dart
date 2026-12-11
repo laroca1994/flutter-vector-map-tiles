@@ -38,6 +38,12 @@ class StorageImageCache {
     return _retrieve(_key(tile, upStep), size);
   }
 
+  /// Whether [tile] is stored, without reading it: the sharp one, or for a
+  /// [soft] tile either, as [retrieve] would find it.
+  Future<bool> has(TileIdentity tile, int upStep, {bool soft = false}) async =>
+      (soft && await delegate.exists(_key(tile, upStep, soft: true))) ||
+      await delegate.exists(_key(tile, upStep));
+
   Future<Image?> _retrieve(String key, int? size) async {
     final cached = await delegate.retrieve(key);
     if (cached != null) {

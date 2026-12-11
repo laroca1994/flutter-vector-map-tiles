@@ -158,6 +158,13 @@ class VectorTileLayer extends StatelessWidget {
   /// within the radius.
   final double? sharpTileRadius;
 
+  /// **How many zoom levels farther out are drawn and stored ahead**, with
+  /// the map quiet, for raster [layerMode] only; 0, the default, none.
+  ///
+  /// Zooming out cold draws the tiles of the new level during the gesture;
+  /// stored ahead, they are only read. It does not change what is drawn.
+  final int prewarmZoomOutLevels;
+
   VectorTileLayer(
       {super.key,
       this.controller,
@@ -183,7 +190,8 @@ class VectorTileLayer extends StatelessWidget {
       this.tileUpdateTransformer,
       this.tileFocus = Alignment.center,
       this.tileFocusAt,
-      this.sharpTileRadius}) {
+      this.sharpTileRadius,
+      this.prewarmZoomOutLevels = 0}) {
     assert(concurrency >= 0 && concurrency <= 100);
     final providers = theme.tileSources
         .map((source) => tileProviders.tileProviderBySource[source])
