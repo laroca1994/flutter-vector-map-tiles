@@ -48,7 +48,8 @@ class TileLoader {
   /// The tiles of the levels farther out, drawn ahead. See [Prewarm].
   late final _prewarm = Prewarm(
       focus: focus,
-      quiet: () => !_drawing && storesIdle,
+      quiet: () => prewarmQuiet(focus,
+          outstanding: _jobQueue.outstanding, storesIdle: storesIdle),
       stored: (tile, upStep, sharp) =>
           _imageCache.has(tile, upStep, soft: !sharp),
       draw: _drawAhead,

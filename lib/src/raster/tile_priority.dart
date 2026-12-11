@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:ui' show Offset;
 
 import 'package:executor_lib/executor_lib.dart';
-import 'package:flutter_map/flutter_map.dart' show Crs;
+import 'package:flutter_map/flutter_map.dart' show Crs, MapEventSource;
 import 'package:latlong2/latlong.dart';
 
 /// **A raster tile request waiting for its turn.**
@@ -84,6 +84,17 @@ class TileFocus {
   /// Whether the camera moved less than [time] ago.
   bool movedWithin(Duration time) => (_sinceMoved?.elapsed ?? time) < time;
 
+  /// Since a hand last moved the map; null when none ever did.
+  Stopwatch? _sinceTouched;
+
+  /// Told by the layer when a hand moves the map: see [isHandSource]. A
+  /// camera that moves by itself —following a person walking or on board—
+  /// is not a hand.
+  void touched() => (_sinceTouched ??= Stopwatch()..start()).reset();
+
+  /// Whether a hand moved the map less than [time] ago.
+  bool touchedWithin(Duration time) => (_sinceTouched?.elapsed ?? time) < time;
+
   LatLng? get at => _at;
   set at(LatLng? value) {
     if (value != _at) {
@@ -107,6 +118,38 @@ class TileFocus {
     return dx * dx + dy * dy;
   }
 }
+
+/// **Whether a map event comes from a hand**: a drag, two or more fingers
+/// (a pinch or a turn), a double tap or a double tap held, the wheel, the
+/// keyboard, or the fling or double tap zoom animations a gesture leaves
+/// behind. Not the controller, fitting the camera, a size change, a custom
+/// event or a change of flags: those are the app moving the map. Nor a tap
+/// or a long press, which do not move it.
+bool isHandSource(MapEventSource source) => switch (source) {
+      MapEventSource.dragStart ||
+      MapEventSource.onDrag ||
+      MapEventSource.dragEnd ||
+      MapEventSource.multiFingerGestureStart ||
+      MapEventSource.onMultiFinger ||
+      MapEventSource.multiFingerEnd ||
+      MapEventSource.doubleTap ||
+      MapEventSource.doubleTapHold ||
+      MapEventSource.flingAnimationController ||
+      MapEventSource.doubleTapZoomAnimationController ||
+      MapEventSource.scrollWheel ||
+      MapEventSource.cursorKeyboardRotation ||
+      MapEventSource.keyboard =>
+        true,
+      MapEventSource.mapController ||
+      MapEventSource.tap ||
+      MapEventSource.secondaryTap ||
+      MapEventSource.longPress ||
+      MapEventSource.interactiveFlagsChanged ||
+      MapEventSource.fitCamera ||
+      MapEventSource.custom ||
+      MapEventSource.nonRotatedSizeChange =>
+        false,
+    };
 
 double _distanceOf(TileTicket t) =>
     t.focus.distanceTo(t.x, t.y, t.z, t.tileSize);

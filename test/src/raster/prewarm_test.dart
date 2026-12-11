@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter_map/flutter_map.dart' show Epsg3857;
+import 'package:flutter_map/flutter_map.dart' show Epsg3857, MapEventSource;
 import 'package:latlong2/latlong.dart';
 import 'package:test/test.dart';
 import 'package:vector_map_tiles/src/cache/byte_storage.dart';
@@ -229,5 +230,68 @@ void main() {
     expect(await cache.has(tile, 0), isTrue);
     expect(await cache.has(TileIdentity(14, 5, 7), 0, soft: true), isFalse);
     expect(files.reads, 0);
+  });
+
+  group('quiet enough to draw ahead', () {
+    /// A [Prewarm] quiet as the loader has it, with nothing asked for or
+    /// stored by flutter_map: only a hand stops it.
+    (Prewarm, List<TileIdentity>) untouched(TileFocus focus) => _prewarm(focus,
+        quiet: () => prewarmQuiet(focus, outstanding: 0, storesIdle: true));
+
+    test('a camera moving by itself does not stop it', () async {
+      final focus = TileFocus()..prewarmLevels = 3;
+      var lng = -56.16;
+      final moving = Timer.periodic(const Duration(milliseconds: 5),
+          (_) => focus.sees(LatLng(-34.9, lng += 0.0001), 14, 0));
+      addTearDown(moving.cancel);
+      final (prewarm, drawn) = untouched(focus);
+      _hold(prewarm, (minX: 100, minY: 100, maxX: 115, maxY: 115), 12);
+      await _settle();
+      expect(focus.movedWithin(const Duration(milliseconds: 50)), isTrue);
+      expect(drawn, isNotEmpty);
+    });
+
+    test('a hand stops it, and a second later it goes on', () async {
+      final focus = TileFocus()..prewarmLevels = 3;
+      final (prewarm, drawn) = untouched(focus);
+      _hold(prewarm, (minX: 100, minY: 100, maxX: 115, maxY: 115), 12);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      focus.touched();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final before = drawn.length;
+      expect(before, greaterThan(0));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(drawn.length, before);
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      expect(drawn.length, greaterThan(before));
+    });
+
+    test('not with jobs of flutter_map outstanding, nor while storing', () {
+      final focus = TileFocus();
+      expect(prewarmQuiet(focus, outstanding: 0, storesIdle: true), isTrue);
+      expect(prewarmQuiet(focus, outstanding: 1, storesIdle: true), isFalse);
+      expect(prewarmQuiet(focus, outstanding: 0, storesIdle: false), isFalse);
+    });
+
+    test('what counts as a hand', () {
+      const hands = {
+        MapEventSource.dragStart,
+        MapEventSource.onDrag,
+        MapEventSource.dragEnd,
+        MapEventSource.multiFingerGestureStart,
+        MapEventSource.onMultiFinger,
+        MapEventSource.multiFingerEnd,
+        MapEventSource.doubleTap,
+        MapEventSource.doubleTapHold,
+        MapEventSource.flingAnimationController,
+        MapEventSource.doubleTapZoomAnimationController,
+        MapEventSource.scrollWheel,
+        MapEventSource.cursorKeyboardRotation,
+        MapEventSource.keyboard,
+      };
+      for (final source in MapEventSource.values) {
+        expect(isHandSource(source), hands.contains(source), reason: '$source');
+      }
+    });
   });
 }

@@ -66,6 +66,11 @@ class _VectorTileCompositeLayerState extends State<VectorTileCompositeLayer>
   TileFocus? _tileFocus;
   int _upStep = 0;
 
+  /// The map's events, to tell the focus when a hand moves the map. See
+  /// [TileFocus.touched].
+  MapController? _mapController;
+  StreamSubscription<MapEvent>? _mapEvents;
+
   /// Waits for the rotation to settle before taking a new label step. See
   /// [_followUpright].
   Timer? _stepSettle;
@@ -103,7 +108,23 @@ class _VectorTileCompositeLayerState extends State<VectorTileCompositeLayer>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final controller = MapController.maybeOf(context);
+    if (controller != _mapController) {
+      _mapController = controller;
+      _mapEvents?.cancel();
+      _mapEvents = controller?.mapEventStream.listen((event) {
+        if (isHandSource(event.source)) {
+          _tileFocus?.touched();
+        }
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    _mapEvents?.cancel();
     _stepSettle?.cancel();
     detachController(widget.options.controller);
     super.dispose();

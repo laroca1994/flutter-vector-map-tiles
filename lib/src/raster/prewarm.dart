@@ -47,7 +47,7 @@ List<TileIdentity> prewarmTiles(TileBox box, int z, int levels,
 /// low-end phone. With those tiles stored the same gesture took 12–18 %, and
 /// on a trip the phone sits still for minutes.
 ///
-/// So while [quiet], one at a time, it draws the [TileFocus.prewarmLevels]
+/// So while [quiet] (see [prewarmQuiet]), one at a time, it draws the [TileFocus.prewarmLevels]
 /// levels under the zoom flutter_map is asking for (see [prewarmTiles]),
 /// sharp or soft as flutter_map would ask for them, skipping the stored ones
 /// without decoding them. The moment the map is no longer quiet it starts no
@@ -60,7 +60,7 @@ class Prewarm {
       required this.quiet,
       required this.stored,
       required this.draw,
-      this.every = const Duration(milliseconds: 150),
+      this.every = const Duration(milliseconds: 300),
       this.quietCheckEvery = const Duration(milliseconds: 250),
       Future<void> Function()? slot,
       this.onCount})
@@ -78,7 +78,9 @@ class Prewarm {
   final Future<void> Function(
       TileIdentity tile, double tileSize, int upStep, bool sharp) draw;
 
-  /// At most one tile drawn this often.
+  /// At most one tile drawn this often. 300 ms and not 150: at 150 the map
+  /// at rest went from 0.2 % to 2.4 % of frames over 33 ms on a low-end
+  /// phone, one tile drawn ahead in four or five landing on a frame.
   final Duration every;
 
   /// How often it looks whether the map is quiet again.
@@ -238,6 +240,23 @@ class Prewarm {
     }
   }
 }
+
+/// **Whether the map is quiet enough to draw ahead**: no hand moved it in
+/// the last [prewarmUntouchedFor] ([TileFocus.touchedWithin]), no job
+/// flutter_map asked for is waiting or running ([outstanding]) and nothing
+/// is being stored ([storesIdle]).
+///
+/// It does not look at the camera moving, unlike the loader's drawing for
+/// storing: walking or on board the camera follows the person all the time,
+/// and would never be still. If it asks for tiles, waiting for those is
+/// enough.
+bool prewarmQuiet(TileFocus focus,
+        {required int outstanding, required bool storesIdle}) =>
+    !focus.touchedWithin(prewarmUntouchedFor) && outstanding == 0 && storesIdle;
+
+/// How long after a hand moved the map drawing ahead still waits: a pause
+/// between two drags is not the map being quiet.
+const prewarmUntouchedFor = Duration(seconds: 1);
 
 /// **Right after a frame**, or after [_noFrameAfter] when none comes. A post
 /// frame callback and not `scheduleTask`: a task runs at any turn of the
