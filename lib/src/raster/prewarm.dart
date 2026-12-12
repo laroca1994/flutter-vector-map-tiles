@@ -47,7 +47,8 @@ List<TileIdentity> prewarmTiles(TileBox box, int z, int levels,
 /// low-end phone. With those tiles stored the same gesture took 12–18 %, and
 /// on a trip the phone sits still for minutes.
 ///
-/// So while [quiet] (see [prewarmQuiet]), one at a time, it draws the [TileFocus.prewarmLevels]
+/// So while [quiet] —no hand on the map and the camera still, see
+/// [prewarmQuiet]—, one at a time, it draws the [TileFocus.prewarmLevels]
 /// levels under the zoom flutter_map is asking for (see [prewarmTiles]),
 /// sharp or soft as flutter_map would ask for them, skipping the stored ones
 /// without decoding them. The moment the map is no longer quiet it starts no
@@ -242,17 +243,28 @@ class Prewarm {
 }
 
 /// **Whether the map is quiet enough to draw ahead**: no hand moved it in
-/// the last [prewarmUntouchedFor] ([TileFocus.touchedWithin]), no job
-/// flutter_map asked for is waiting or running ([outstanding]) and nothing
-/// is being stored ([storesIdle]).
+/// the last [prewarmUntouchedFor] ([TileFocus.touchedWithin]), the camera
+/// has not moved in the last [cameraStillFor] ([TileFocus.movedWithin], the
+/// loader's own signal for storing with the map quiet), no job flutter_map
+/// asked for is waiting or running ([outstanding]) and nothing is being
+/// stored ([storesIdle]).
 ///
-/// It does not look at the camera moving, unlike the loader's drawing for
-/// storing: walking or on board the camera follows the person all the time,
-/// and would never be still. If it asks for tiles, waiting for those is
-/// enough.
+/// It looks at the camera because each tile drawn ahead costs a slow frame
+/// when frames are going out, and with the camera following the person
+/// they are. On a low-end phone, 11 minutes on board with a recorded fleet,
+/// drawing ahead without looking at the camera drew some 1,450 tiles, three
+/// a second the whole trip, and never caught up: the box moves with the bus
+/// and every change of label step starts the pass again. Frames over 33 ms
+/// went from 4.0–4.3 % to 8.2–8.9 % on board, and from 11–13 % to 24–26 %
+/// waiting at the stop. With the map still there are no frames to spoil.
 bool prewarmQuiet(TileFocus focus,
-        {required int outstanding, required bool storesIdle}) =>
-    !focus.touchedWithin(prewarmUntouchedFor) && outstanding == 0 && storesIdle;
+        {required int outstanding,
+        required bool storesIdle,
+        required Duration cameraStillFor}) =>
+    !focus.touchedWithin(prewarmUntouchedFor) &&
+    !focus.movedWithin(cameraStillFor) &&
+    outstanding == 0 &&
+    storesIdle;
 
 /// How long after a hand moved the map drawing ahead still waits: a pause
 /// between two drags is not the map being quiet.

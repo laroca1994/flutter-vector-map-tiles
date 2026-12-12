@@ -37,6 +37,9 @@ class _Files implements ByteStorage {
   Future<List<ByteStorageEntry>> list() async => [];
 }
 
+/// How long the camera has to be still, as the loader has it.
+const _still = Duration(seconds: 1);
+
 /// A [Prewarm] whose drawing is only counted, and the tiles it drew.
 (Prewarm, List<TileIdentity>) _prewarm(TileFocus focus,
     {required bool Function() quiet,
@@ -234,21 +237,38 @@ void main() {
 
   group('quiet enough to draw ahead', () {
     /// A [Prewarm] quiet as the loader has it, with nothing asked for or
-    /// stored by flutter_map: only a hand stops it.
+    /// stored by flutter_map: only a hand or the camera moving stops it.
     (Prewarm, List<TileIdentity>) untouched(TileFocus focus) => _prewarm(focus,
-        quiet: () => prewarmQuiet(focus, outstanding: 0, storesIdle: true));
+        quiet: () => prewarmQuiet(focus,
+            outstanding: 0, storesIdle: true, cameraStillFor: _still));
 
-    test('a camera moving by itself does not stop it', () async {
+    test(
+        'with the camera moving no tile starts, and a second after it stops '
+        'it goes on where it was', () async {
       final focus = TileFocus()..prewarmLevels = 3;
-      var lng = -56.16;
-      final moving = Timer.periodic(const Duration(milliseconds: 5),
-          (_) => focus.sees(LatLng(-34.9, lng += 0.0001), 14, 0));
-      addTearDown(moving.cancel);
       final (prewarm, drawn) = untouched(focus);
       _hold(prewarm, (minX: 100, minY: 100, maxX: 115, maxY: 115), 12);
-      await _settle();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      final before = List.of(drawn);
+      expect(before, isNotEmpty);
+      // The camera following a bus: it moves on every frame.
+      var lng = -56.16;
+      final moving = Timer.periodic(const Duration(milliseconds: 5),
+          (_) => focus.sees(LatLng(-34.9, lng += 0.0001), 12, 0));
+      addTearDown(moving.cancel);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final atStart = drawn.length;
+      await Future<void>.delayed(const Duration(milliseconds: 600));
       expect(focus.movedWithin(const Duration(milliseconds: 50)), isTrue);
-      expect(drawn, isNotEmpty);
+      expect(drawn, hasLength(atStart));
+      moving.cancel();
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(drawn, hasLength(atStart));
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(drawn.length, greaterThan(atStart));
+      // Where it was: the plan goes on, nothing drawn twice.
+      expect(drawn.toSet().length, drawn.length);
+      expect(drawn.take(before.length), before);
     });
 
     test('a hand stops it, and a second later it goes on', () async {
@@ -266,11 +286,20 @@ void main() {
       expect(drawn.length, greaterThan(before));
     });
 
-    test('not with jobs of flutter_map outstanding, nor while storing', () {
+    test(
+        'not with jobs of flutter_map outstanding, nor while storing, nor '
+        'with the camera moved a moment ago', () {
       final focus = TileFocus();
-      expect(prewarmQuiet(focus, outstanding: 0, storesIdle: true), isTrue);
-      expect(prewarmQuiet(focus, outstanding: 1, storesIdle: true), isFalse);
-      expect(prewarmQuiet(focus, outstanding: 0, storesIdle: false), isFalse);
+      bool quiet({int outstanding = 0, bool storesIdle = true}) =>
+          prewarmQuiet(focus,
+              outstanding: outstanding,
+              storesIdle: storesIdle,
+              cameraStillFor: _still);
+      expect(quiet(), isTrue);
+      expect(quiet(outstanding: 1), isFalse);
+      expect(quiet(storesIdle: false), isFalse);
+      focus.sees(const LatLng(-34.9, -56.16), 14, 0);
+      expect(quiet(), isFalse);
     });
 
     test('what counts as a hand', () {

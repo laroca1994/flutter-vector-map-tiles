@@ -49,7 +49,9 @@ class TileLoader {
   late final _prewarm = Prewarm(
       focus: focus,
       quiet: () => prewarmQuiet(focus,
-          outstanding: _jobQueue.outstanding, storesIdle: storesIdle),
+          outstanding: _jobQueue.outstanding,
+          storesIdle: storesIdle,
+          cameraStillFor: _storeQuietAfter),
       stored: (tile, upStep, sharp) =>
           _imageCache.has(tile, upStep, soft: !sharp),
       draw: _drawAhead,
