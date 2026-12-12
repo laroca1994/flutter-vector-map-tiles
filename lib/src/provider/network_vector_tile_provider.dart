@@ -4,6 +4,7 @@ import 'package:http/http.dart';
 import 'package:http/retry.dart';
 
 import '../../vector_map_tiles.dart';
+import '../raster/tile_loader.dart' show tileProbeCountBy;
 
 class NetworkVectorTileProvider extends VectorTileProvider {
   @override
@@ -43,6 +44,7 @@ class NetworkVectorTileProvider extends VectorTileProvider {
     try {
       final response = await client.get(uri, headers: httpHeaders);
       if (response.statusCode == 200) {
+        _countDownload(response);
         return response.bodyBytes;
       }
       final logSafeUri = uri.toString().split(RegExp(r'\?')).first;
@@ -57,6 +59,19 @@ class NetworkVectorTileProvider extends VectorTileProvider {
       throw ProviderException(message: e.message, retryable: Retryable.retry);
     } finally {
       client.close();
+    }
+  }
+
+  /// What a tile brought down, for the `[etapas]` line (only with
+  /// `TILE_PROBE`): `red_n` tiles, `red_bytes` already uncompressed and
+  /// `red_cable` from `content-length`, added only when the header is there
+  /// and is an integer.
+  void _countDownload(Response response) {
+    tileProbeCountBy('red_n', 1);
+    tileProbeCountBy('red_bytes', response.bodyBytes.length);
+    final wire = int.tryParse(response.headers['content-length'] ?? '');
+    if (wire != null) {
+      tileProbeCountBy('red_cable', wire);
     }
   }
 

@@ -456,6 +456,9 @@ void tileProbeLap(Stopwatch? watch, String name) => _Stages.lap(watch, name);
 /// One more of [name], for the `[etapas]` line.
 void tileProbeCount(String name) => _Stages.count(name);
 
+/// [n] more of [name], for the `[etapas]` line.
+void tileProbeCountBy(String name, int n) => _Stages.countBy(name, n);
+
 class _TileProbe {
   static int _uis = 0;
   static int _uiTotal = 0;
