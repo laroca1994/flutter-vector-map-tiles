@@ -74,37 +74,34 @@ class VectorTileLoadingCache {
       return cached;
     }
     final watch = tileProbe ? (Stopwatch()..start()) : null;
-    var future = cachedOnly
-        ? _cacheByteFuturesByKey[tileKey]
-        : _byteFuturesByKey[tileKey];
-    var loaded = false;
+    final provider = _providers.tileProviderBySource[source];
+    if (provider == null || tile.z < provider.minimumZoom) {
+      return _emptyTile();
+    }
+    final desiredZoom = min(
+        max(tile.z + provider.tileOffset.zoomOffset, provider.minimumZoom),
+        provider.maximumZoom);
+    if (desiredZoom > tile.z) {
+      return _emptyTile();
+    }
     TileTranslation? translation;
+    var tileToLoad = tile;
     var dataKey = tileKey;
+    if (tile.z != desiredZoom) {
+      final translator = SlippyMapTranslator(desiredZoom);
+      translation = translator.translate(tile);
+      tileToLoad = translation.translated;
+      dataKey = _toKey(source, tileToLoad);
+    }
+    // Looked up by the bytes it brings, the parent's for a translated tile:
+    // the pieces of one parent asked for together share one download.
+    final futures = cachedOnly ? _cacheByteFuturesByKey : _byteFuturesByKey;
+    var future = futures[dataKey];
+    var loaded = false;
     if (future == null) {
-      final provider = _providers.tileProviderBySource[source];
-      if (provider == null || tile.z < provider.minimumZoom) {
-        return _emptyTile();
-      }
-      final desiredZoom = min(
-          max(tile.z + provider.tileOffset.zoomOffset, provider.minimumZoom),
-          provider.maximumZoom);
-      if (desiredZoom > tile.z) {
-        return _emptyTile();
-      }
-      var tileToLoad = tile;
-      if (tile.z != desiredZoom) {
-        final translator = SlippyMapTranslator(desiredZoom);
-        translation = translator.translate(tile);
-        tileToLoad = translation.translated;
-        dataKey = _toKey(source, tileToLoad);
-      }
       loaded = true;
       future = _loadBytes(provider, dataKey, tileToLoad, cachedOnly);
-      if (cachedOnly) {
-        _cacheByteFuturesByKey[dataKey] = future;
-      } else {
-        _byteFuturesByKey[dataKey] = future;
-      }
+      futures[dataKey] = future;
     }
     Uint8List? bytes;
     try {
@@ -116,11 +113,7 @@ class VectorTileLoadingCache {
       rethrow;
     } finally {
       if (loaded) {
-        if (cachedOnly) {
-          _cacheByteFuturesByKey.remove(dataKey);
-        } else {
-          _byteFuturesByKey.remove(dataKey);
-        }
+        futures.remove(dataKey);
       }
     }
     tileProbeLap(watch, 'm_bytes');

@@ -7,6 +7,7 @@ import 'package:vector_map_tiles/src/cache/byte_storage.dart';
 import 'package:vector_map_tiles/src/cache/memory_cache.dart';
 import 'package:vector_map_tiles/src/cache/storage_cache.dart';
 import 'package:vector_map_tiles/src/cache/vector_tile_loading_cache.dart';
+import 'package:vector_map_tiles/src/provider_exception.dart';
 import 'package:vector_map_tiles/src/tile_identity.dart';
 import 'package:vector_map_tiles/src/tile_offset.dart';
 import 'package:vector_map_tiles/src/tile_providers.dart';
@@ -30,9 +31,10 @@ void main() {
           cancelled: cancelled ?? () => false, cachedOnly: false);
 
   /// Every piece asked for alone, each in its own batch.
-  Future<List<String>> alone(int x, int y) async {
+  Future<List<String>> alone(int x, int y, {int z = 16}) async {
     final cache = _newCache(_HeldExecutor(runAtOnce: true));
-    return _describe((await piece(cache, x, y))!);
+    return _describe((await cache.retrieve(_source, TileIdentity(z, x, y),
+        cancelled: () => false, cachedOnly: false))!);
   }
 
   test('pieces asked for while a batch is in flight go out in one batch',
@@ -142,15 +144,64 @@ void main() {
     expect(_describe((await b2)!), await alone(5, 0));
     expect(_describe((await a)!), isNot(_describe((await b)!)));
   });
+
+  group('one download per parent', () {
+    late _SlowProvider provider;
+    late VectorTileLoadingCache cache;
+
+    setUp(() {
+      provider = _SlowProvider();
+      cache = _newCache(_HeldExecutor(runAtOnce: true), provider: provider);
+    });
+
+    // z17 x 0..7, y 0..7 are pieces of the parent 14/0/0.
+    Future<TileData?> child(int x, int y) => cache.retrieve(
+        _source, TileIdentity(17, x, y),
+        cancelled: () => false, cachedOnly: false);
+
+    test('pieces of one parent asked for at once download it once', () async {
+      final children = [for (var x = 0; x < 7; x++) (x, child(x, x))];
+      await pumpEventQueue();
+      expect(provider.asked, [TileIdentity(14, 0, 0)]);
+
+      provider.answer();
+      for (final (x, future) in children) {
+        expect(_describe((await future)!), await alone(x, x, z: 17),
+            reason: 'piece $x,$x');
+      }
+      expect(provider.asked, hasLength(1));
+    });
+
+    test('a failed download fails every piece and is not kept', () async {
+      final children = [for (var x = 0; x < 7; x++) child(x, 0)];
+      final failed = [
+        for (final future in children)
+          expectLater(future, throwsA(isA<ProviderException>()))
+      ];
+      await pumpEventQueue();
+      expect(provider.asked, hasLength(1));
+
+      provider.fail();
+      await Future.wait(failed);
+
+      final again = child(1, 0);
+      await pumpEventQueue();
+      expect(provider.asked, hasLength(2));
+      provider.answer();
+      expect(_describe((await again)!), await alone(1, 0, z: 17));
+    });
+  });
 }
 
 const _source = 'streets';
 
-VectorTileLoadingCache _newCache(Executor executor) => VectorTileLoadingCache(
+VectorTileLoadingCache _newCache(Executor executor,
+        {VectorTileProvider? provider}) =>
+    VectorTileLoadingCache(
     StorageCache(_NoStorage(), const Duration(days: 1), 1 << 20),
     MemoryCache(maxSizeBytes: 1 << 20),
     MemoryTileDataCache(maxSize: 100),
-    TileProviders({_source: _ParentProvider()}),
+    TileProviders({_source: provider ?? _ParentProvider()}),
     executor,
     ThemeReader().read({
       'version': 8,
@@ -285,6 +336,40 @@ class _ParentProvider extends VectorTileProvider {
         _feature(1, _points([(3000, 3000), (3500 - shift, 600)])),
       ]),
     ]);
+  }
+}
+
+/// A [_ParentProvider] that answers when told to, and counts what it was
+/// asked for.
+class _SlowProvider extends _ParentProvider {
+  final asked = <TileIdentity>[];
+  final _waiting = <(TileIdentity, Completer<Uint8List>)>[];
+
+  @override
+  Future<Uint8List> provide(TileIdentity tile) {
+    asked.add(tile);
+    final completer = Completer<Uint8List>();
+    _waiting.add((tile, completer));
+    return completer.future;
+  }
+
+  void answer() {
+    for (final (tile, completer) in _take()) {
+      completer.complete(super.provide(tile));
+    }
+  }
+
+  void fail() {
+    for (final (_, completer) in _take()) {
+      completer.completeError(ProviderException(
+          message: 'down', statusCode: 503, retryable: Retryable.retry));
+    }
+  }
+
+  List<(TileIdentity, Completer<Uint8List>)> _take() {
+    final taken = [..._waiting];
+    _waiting.clear();
+    return taken;
   }
 }
 
